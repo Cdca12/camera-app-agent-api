@@ -1530,11 +1530,11 @@ def get_camera_scan_total_timeout_seconds() -> float:
 
 
 def get_collection_capture_interval_seconds() -> float:
-    value = os.getenv("CAMERA_COLLECTION_CAPTURE_INTERVAL_SECONDS", "1")
+    value = os.getenv("CAMERA_COLLECTION_CAPTURE_INTERVAL_SECONDS", "5")
     try:
         return max(0.2, float(value))
     except ValueError:
-        return 1
+        return 5
 
 
 def get_collection_buffer_capacity() -> int:

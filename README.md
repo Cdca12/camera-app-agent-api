@@ -286,7 +286,9 @@ FACE_CACHE_TTL_SECONDS=300
 FACE_MATCH_THRESHOLD=0.18
 FACE_DETECT_WIDTH=640
 CAMERA_COLLECTION_USE_SUBSTREAM=true
-CAMERA_COLLECTION_INTERVAL_SECONDS=20
+CAMERA_COLLECTION_CAPTURE_INTERVAL_SECONDS=5
+CAMERA_COLLECTION_BUFFER_CAPACITY=120
+CAMERA_COLLECTION_BUFFER_JPEG_QUALITY=70
 CAMERA_APP_MIN_INFERENCE_MEMORY_MB=250
 ```
 
@@ -295,8 +297,14 @@ CAMERA_APP_MIN_INFERENCE_MEMORY_MB=250
 como la misma persona. `FACE_DETECT_WIDTH` reduce el frame antes de detectar
 caras para que el monitoreo sea más ligero. En NVR Hikvision, la recolección usa
 por defecto el substream correspondiente (`501` -> `502`) sin cambiar el canal
-registrado en los eventos. El monitor espera 20 segundos entre ciclos y omite
-la inferencia si la memoria disponible cae por debajo del umbral configurado.
+registrado en los eventos. El capturador intenta iniciar un ciclo cada 5 segundos
+por defecto; recorre las cámaras habilitadas secuencialmente y comprime sus frames
+en un buffer acotado. Otro hilo realiza la inferencia. Si la captura tarda más o
+el procesador se atrasa, la frecuencia efectiva será menor y se descartarán los
+frames más antiguos al llenarse el buffer. El estado y los descartes se consultan
+en `/health` mediante `collection_buffer`. La inferencia se omite si la memoria
+disponible cae por debajo del umbral configurado. La variable anterior
+`CAMERA_COLLECTION_INTERVAL_SECONDS` ya no se utiliza en esta versión.
 
 Para desarrollo local puedes guardar `CAMERA_SOURCE` en un archivo `.env`.
 

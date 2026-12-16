@@ -1,7 +1,7 @@
 import numpy as np
 
 from lightweight_inference import decode_age_gender_outputs
-from main import get_collection_source_channel
+from main import get_collection_capture_interval_seconds, get_collection_source_channel
 
 
 def test_decodes_age_and_male_gender_outputs():
@@ -33,3 +33,13 @@ def test_collection_uses_hikvision_substream_by_default(monkeypatch):
 def test_collection_can_keep_main_stream(monkeypatch):
     monkeypatch.setenv("CAMERA_COLLECTION_USE_SUBSTREAM", "false")
     assert get_collection_source_channel("501") == "501"
+
+
+def test_collection_capture_defaults_to_five_seconds(monkeypatch):
+    monkeypatch.delenv("CAMERA_COLLECTION_CAPTURE_INTERVAL_SECONDS", raising=False)
+    assert get_collection_capture_interval_seconds() == 5
+
+
+def test_collection_capture_uses_configured_interval(monkeypatch):
+    monkeypatch.setenv("CAMERA_COLLECTION_CAPTURE_INTERVAL_SECONDS", "1")
+    assert get_collection_capture_interval_seconds() == 1
