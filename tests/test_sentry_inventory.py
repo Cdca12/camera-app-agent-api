@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from configuration import create_camera, delete_camera
+from database import database_connection, get_camera_sources, initialize_database
+from sentry_sync import SentryInventorySync
+
+
+class SentryInventoryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / "agent.db"
+        initialize_database(self.path)
+        with database_connection(self.path) as connection:
+            self.store_id = connection.execute(
+                "INSERT INTO stores(name,code) VALUES('Corporativo','maja-corpo')"
+            ).lastrowid
+            connection.commit()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_source_survives_cameraapp_removal(self):
+        camera = create_camera(self.store_id, "Entrada", "302", database_path=self.path)
+        source = get_camera_sources(self.store_id, self.path)[0]
+        delete_camera(self.store_id, camera["id"], self.path)
+        retained = get_camera_sources(self.store_id, self.path)
+        self.assertEqual(len(retained), 1)
+        self.assertEqual(retained[0]["source_id"], source["source_id"])
+        self.assertEqual(retained[0]["cameraapp_collecting"], 0)
+
+    def test_inventory_posts_only_after_change(self):
+        create_camera(self.store_id, "Entrada", "302", database_path=self.path)
+        sent = []
+
+        class Response:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+
+        def capture(request, timeout):
+            sent.append(request.data)
+            return Response()
+
+        with patch.dict("os.environ", {
+            "SENTRY_INVENTORY_URL": "https://example.test/api/cameras/edge-sync",
+            "SENTRY_EDGE_SYNC_KEY": "test-key",
+            "CAMERA_APP_LOCAL_STORE_CODE": "maja-corpo",
+        }), patch("sentry_sync.urlopen", side_effect=capture):
+            sync = SentryInventorySync(self.path)
+            self.assertTrue(sync.sync_once())
+            self.assertTrue(sync.sync_once())
+        self.assertEqual(len(sent), 1)
+        self.assertIn(b'"channel":302', sent[0])
+        self.assertNotIn(b"rtsp", sent[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

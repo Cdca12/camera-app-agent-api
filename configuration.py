@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import binascii
 import re
+import uuid
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -388,6 +389,7 @@ def create_camera(
             """,
             (store_id, normalized_channel),
         ).fetchone()
+        _save_camera_source(connection, store_id, normalized_name, normalized_channel, row["thumbnail_jpeg"])
         connection.commit()
 
     return {
@@ -431,6 +433,10 @@ def update_camera(
     try:
         with database_connection(database_path) as connection:
             _require_active_store(connection, store_id)
+            previous = connection.execute(
+                "SELECT channel,thumbnail_jpeg FROM cameras WHERE id=? AND store_id=?",
+                (camera_id,store_id),
+            ).fetchone()
             cursor = connection.execute(
                 """
                 UPDATE cameras
@@ -441,6 +447,13 @@ def update_camera(
             )
             if cursor.rowcount == 0:
                 raise HTTPException(status_code=404, detail="Cámara no encontrada")
+            if previous and previous["channel"] != normalized_channel:
+                connection.execute(
+                    "UPDATE camera_sources SET channel=?,name=?,updated_at=CURRENT_TIMESTAMP WHERE store_id=? AND channel=?",
+                    (normalized_channel,normalized_name,store_id,previous["channel"]),
+                )
+            _save_camera_source(connection,store_id,normalized_name,normalized_channel,
+                                previous["thumbnail_jpeg"] if previous else None)
             connection.commit()
     except HTTPException:
         raise
@@ -490,6 +503,17 @@ def delete_camera(store_id: int, camera_id: int, database_path: Path | None = No
         if cursor.rowcount == 0:
             raise HTTPException(status_code=404, detail="Cámara no encontrada")
         connection.commit()
+
+
+def _save_camera_source(connection, store_id: int, name: str, channel: str,
+                        thumbnail_jpeg: bytes | None) -> None:
+    connection.execute(
+        """INSERT INTO camera_sources(source_id,store_id,name,channel,thumbnail_jpeg)
+        VALUES(?,?,?,?,?) ON CONFLICT(store_id,channel) DO UPDATE SET
+        name=excluded.name,thumbnail_jpeg=COALESCE(excluded.thumbnail_jpeg,camera_sources.thumbnail_jpeg),
+        updated_at=CURRENT_TIMESTAMP""",
+        (str(uuid.uuid4()),store_id,name,channel,thumbnail_jpeg),
+    )
 
 
 def deactivate_camera(store_id: int, camera_id: int, database_path: Path | None = None) -> None:

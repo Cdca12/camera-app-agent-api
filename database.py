@@ -81,6 +81,17 @@ def initialize_database(database_path: Path | None = None) -> None:
                 FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS camera_sources (
+                source_id TEXT PRIMARY KEY,
+                store_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                channel TEXT NOT NULL,
+                thumbnail_jpeg BLOB,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (store_id, channel),
+                FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE
+            );
+
             CREATE TABLE IF NOT EXISTS store_camera_configs (
                 store_id INTEGER PRIMARY KEY,
                 host TEXT NOT NULL,
@@ -187,6 +198,17 @@ def initialize_database(database_path: Path | None = None) -> None:
             connection.execute(
                 "ALTER TABLE cameras ADD COLUMN thumbnail_synced INTEGER NOT NULL DEFAULT 0"
             )
+        for camera in connection.execute(
+            "SELECT store_id, name, channel, thumbnail_jpeg FROM cameras"
+        ).fetchall():
+            if connection.execute(
+                "SELECT 1 FROM camera_sources WHERE store_id=? AND channel=?",
+                (camera["store_id"], camera["channel"]),
+            ).fetchone() is None:
+                connection.execute(
+                    "INSERT INTO camera_sources(source_id,store_id,name,channel,thumbnail_jpeg) VALUES(?,?,?,?,?)",
+                    (str(uuid.uuid4()), camera["store_id"], camera["name"], camera["channel"], camera["thumbnail_jpeg"]),
+                )
         connection.execute(
             """
             CREATE INDEX IF NOT EXISTS idx_visitor_events_store_source_captured_at
@@ -194,6 +216,19 @@ def initialize_database(database_path: Path | None = None) -> None:
             """
         )
         connection.commit()
+
+
+def get_camera_sources(store_id: int, database_path: Path | None = None) -> list[dict]:
+    with database_connection(database_path) as connection:
+        rows = connection.execute(
+            """SELECT s.source_id,s.name,s.channel,s.thumbnail_jpeg,s.updated_at,
+               COALESCE(c.collection_enabled,0) AS cameraapp_collecting
+               FROM camera_sources s LEFT JOIN cameras c
+               ON c.store_id=s.store_id AND c.channel=s.channel AND c.is_active=1
+               WHERE s.store_id=? ORDER BY s.channel""",
+            (store_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def get_store_by_code(
