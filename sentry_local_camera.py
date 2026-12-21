@@ -32,6 +32,7 @@ def _element(root: ET.Element, name: str) -> ET.Element | None:
 
 
 def _onvif_call(url: str, action: str, body: str, username: str, password: str) -> ET.Element:
+    step = action.rsplit('/', 1)[-1]
     created = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     nonce = os.urandom(16)
     digest = base64.b64encode(hashlib.sha1(nonce + created.encode() + password.encode()).digest()).decode()
@@ -42,10 +43,14 @@ def _onvif_call(url: str, action: str, body: str, username: str, password: str) 
                                  headers={'Content-Type': f'application/soap+xml; charset=utf-8; action="{action}"'},
                                  auth=HTTPDigestAuth(username, password))
         root = ET.fromstring(response.content)
-    except (requests.RequestException, ET.ParseError) as error:
-        raise ValueError('No se pudo consultar ONVIF en esta dirección.') from error
+    except requests.Timeout as error:
+        raise ValueError(f'La cámara no respondió a {step} a tiempo. Intenta de nuevo.') from error
+    except requests.RequestException as error:
+        raise ValueError(f'No se pudo conectar con ONVIF durante {step}. Comprueba la dirección y el puerto.') from error
+    except ET.ParseError as error:
+        raise ValueError(f'La cámara devolvió una respuesta ONVIF inválida durante {step}.') from error
     if response.status_code >= 400 or _element(root, 'Fault') is not None:
-        raise ValueError('ONVIF rechazó el usuario o la contraseña, o no ofrece este perfil.')
+        raise ValueError(f'ONVIF rechazó {step}. Comprueba el usuario y la contraseña de la cámara.')
     return root
 
 
