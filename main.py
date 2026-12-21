@@ -40,6 +40,7 @@ from configuration import (
 from captured_events import record_captured_faces
 from camera_preview import build_camera_preview, build_scan_preview
 from central_sync import CentralSyncService, run_central_sync_monitor
+from sentry_sync import SentryInventorySync
 from collection_buffer import BufferedCameraFrame, CameraFrameBuffer
 from database import (
     ensure_local_store,
@@ -233,6 +234,7 @@ def health():
         "status": "ok",
         "service": "camera-app-api",
         "central_sync_configured": central_sync["configured"],
+        "sentry_inventory_sync": SentryInventorySync().status(),
         "local_access_protected": local_access_is_configured(),
         "inference_backend": "opencv_dnn",
         "inference_model_installed": model_is_installed(),

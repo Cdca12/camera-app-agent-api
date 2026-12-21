@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -19,6 +20,14 @@ class SentryInventorySync:
         self.url = os.getenv("SENTRY_INVENTORY_URL", "").strip()
         self.key = os.getenv("SENTRY_EDGE_SYNC_KEY", "").strip()
         self.store_code = os.getenv("CAMERA_APP_LOCAL_STORE_CODE", "local").strip().lower()
+
+    def status(self) -> dict:
+        state = get_central_sync_state(self.database_path)
+        return {
+            "configured": bool(self.url and self.key),
+            "last_sync_at": state.get("sentry_inventory_last_sync_at"),
+            "last_error": state.get("sentry_inventory_last_error"),
+        }
 
     def sync_once(self) -> bool:
         if not self.url or not self.key:
@@ -54,8 +63,12 @@ class SentryInventorySync:
         try:
             with urlopen(request, timeout=20) as response:
                 if response.status != 200:
+                    set_central_sync_state("sentry_inventory_last_error", f"HTTP {response.status}", self.database_path)
                     return False
-        except (HTTPError, URLError, OSError):
+        except (HTTPError, URLError, OSError) as error:
+            set_central_sync_state("sentry_inventory_last_error", type(error).__name__, self.database_path)
             return False
         set_central_sync_state("sentry_inventory_digest", digest, self.database_path)
+        set_central_sync_state("sentry_inventory_last_sync_at", datetime.now(timezone.utc).isoformat(), self.database_path)
+        set_central_sync_state("sentry_inventory_last_error", None, self.database_path)
         return True
