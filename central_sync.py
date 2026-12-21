@@ -341,13 +341,9 @@ def run_central_sync_monitor(
     stop_event: threading.Event,
     service: CentralSyncService | None = None,
 ) -> None:
-    from sentry_sync import SentryInventorySync
-
     service = service or CentralSyncService()
-    sentry_inventory = SentryInventorySync(service.database_path)
     while not stop_event.is_set():
         service.sync_once()
-        sentry_inventory.sync_once()
         stop_event.wait(service.settings.interval_seconds)
 
 

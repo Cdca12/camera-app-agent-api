@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import os
+import threading
 from pathlib import Path
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
@@ -26,6 +27,7 @@ class SentryInventorySync:
         return {
             "configured": bool(self.url and self.key),
             "last_sync_at": state.get("sentry_inventory_last_sync_at"),
+            "last_heartbeat_at": state.get("sentry_inventory_last_heartbeat_at"),
             "last_error": state.get("sentry_inventory_last_error"),
         }
 
@@ -39,7 +41,7 @@ class SentryInventorySync:
         for source in get_camera_sources(store["id"], self.database_path):
             try:
                 channel = int(source["channel"])
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, OverflowError):
                 continue
             if channel < 1:
                 continue
@@ -54,8 +56,17 @@ class SentryInventorySync:
             cameras.append(entry)
         body = json.dumps({"cameras": cameras}, sort_keys=True, separators=(",", ":")).encode("utf-8")
         digest = hashlib.sha256(body).hexdigest()
-        if get_central_sync_state(self.database_path).get("sentry_inventory_digest") == digest:
-            return True
+        state = get_central_sync_state(self.database_path)
+        unchanged = state.get("sentry_inventory_digest") == digest
+        if unchanged:
+            last_heartbeat = state.get("sentry_inventory_last_heartbeat_at")
+            try:
+                recent = (datetime.now(timezone.utc) - datetime.fromisoformat(last_heartbeat)).total_seconds() < 60
+            except (ValueError, TypeError):
+                recent = False
+            if recent:
+                return True
+            body = b'{"cameras":[]}'
         request = Request(self.url, data=body, method="POST", headers={
             "Content-Type": "application/json",
             "X-Sentry-Edge-Key": self.key,
@@ -71,7 +82,23 @@ class SentryInventorySync:
         except (URLError, OSError) as error:
             set_central_sync_state("sentry_inventory_last_error", type(error).__name__, self.database_path)
             return False
-        set_central_sync_state("sentry_inventory_digest", digest, self.database_path)
-        set_central_sync_state("sentry_inventory_last_sync_at", datetime.now(timezone.utc).isoformat(), self.database_path)
+        now = datetime.now(timezone.utc).isoformat()
+        if not unchanged:
+            set_central_sync_state("sentry_inventory_digest", digest, self.database_path)
+            set_central_sync_state("sentry_inventory_last_sync_at", now, self.database_path)
+        set_central_sync_state("sentry_inventory_last_heartbeat_at", now, self.database_path)
         set_central_sync_state("sentry_inventory_last_error", None, self.database_path)
         return True
+
+
+def run_sentry_inventory_monitor(stop_event: threading.Event,
+                                 service: SentryInventorySync | None = None) -> None:
+    """Send only outbound inventory updates, independently of CameraApp Central."""
+    service = service or SentryInventorySync()
+    try:
+        interval = max(10, float(os.getenv("SENTRY_SYNC_INTERVAL_SECONDS", "30")))
+    except ValueError:
+        interval = 30
+    while not stop_event.is_set():
+        service.sync_once()
+        stop_event.wait(interval)

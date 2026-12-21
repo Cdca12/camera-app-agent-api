@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from configuration import create_camera, delete_camera
-from database import database_connection, get_camera_sources, initialize_database
+from database import database_connection, get_camera_sources, initialize_database, set_central_sync_state
 from sentry_sync import SentryInventorySync
 
 
@@ -57,6 +57,30 @@ class SentryInventoryTests(unittest.TestCase):
         self.assertEqual(len(sent), 1)
         self.assertIn(b'"channel":302', sent[0])
         self.assertNotIn(b"rtsp", sent[0])
+
+    def test_unchanged_inventory_sends_small_heartbeat_after_a_minute(self):
+        sent = []
+
+        class Response:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+
+        def capture(request, timeout):
+            sent.append(request.data)
+            return Response()
+
+        with patch.dict("os.environ", {
+            "SENTRY_INVENTORY_URL": "https://example.test/api/cameras/edge-sync",
+            "SENTRY_EDGE_SYNC_KEY": "test-key",
+            "CAMERA_APP_LOCAL_STORE_CODE": "maja-corpo",
+        }), patch("sentry_sync.urlopen", side_effect=capture):
+            sync = SentryInventorySync(self.path)
+            self.assertTrue(sync.sync_once())
+            set_central_sync_state("sentry_inventory_last_heartbeat_at", "2020-01-01T00:00:00+00:00", self.path)
+            self.assertTrue(sync.sync_once())
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[1], b'{"cameras":[]}')
 
 
 if __name__ == "__main__":

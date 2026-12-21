@@ -40,7 +40,7 @@ from configuration import (
 from captured_events import record_captured_faces
 from camera_preview import build_camera_preview, build_scan_preview
 from central_sync import CentralSyncService, run_central_sync_monitor
-from sentry_sync import SentryInventorySync
+from sentry_sync import SentryInventorySync, run_sentry_inventory_monitor
 from collection_buffer import BufferedCameraFrame, CameraFrameBuffer
 from database import (
     ensure_local_store,
@@ -124,6 +124,8 @@ collection_processor_thread: threading.Thread | None = None
 collection_frame_buffer = CameraFrameBuffer(capacity=120)
 central_sync_stop = threading.Event()
 central_sync_thread: threading.Thread | None = None
+sentry_sync_stop = threading.Event()
+sentry_sync_thread: threading.Thread | None = None
 face_detector = cv2.CascadeClassifier(
     cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
 )
@@ -177,10 +179,28 @@ def start_central_sync_monitor() -> None:
     central_sync_thread.start()
 
 
+@app.on_event("startup")
+def start_sentry_inventory_monitor() -> None:
+    global sentry_sync_thread
+    if not SentryInventorySync().status()["configured"]:
+        return
+    if sentry_sync_thread and sentry_sync_thread.is_alive():
+        return
+    sentry_sync_stop.clear()
+    sentry_sync_thread = threading.Thread(
+        target=run_sentry_inventory_monitor,
+        args=(sentry_sync_stop,),
+        name="sentry-inventory-monitor",
+        daemon=True,
+    )
+    sentry_sync_thread.start()
+
+
 @app.on_event("shutdown")
 def stop_collection_monitor() -> None:
     collection_monitor_stop.set()
     central_sync_stop.set()
+    sentry_sync_stop.set()
 
 
 def get_allowed_origins() -> list[str]:
