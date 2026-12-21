@@ -65,7 +65,10 @@ class SentryInventorySync:
                 if response.status != 200:
                     set_central_sync_state("sentry_inventory_last_error", f"HTTP {response.status}", self.database_path)
                     return False
-        except (HTTPError, URLError, OSError) as error:
+        except HTTPError as error:
+            set_central_sync_state("sentry_inventory_last_error", f"HTTP {error.code}", self.database_path)
+            return False
+        except (URLError, OSError) as error:
             set_central_sync_state("sentry_inventory_last_error", type(error).__name__, self.database_path)
             return False
         set_central_sync_state("sentry_inventory_digest", digest, self.database_path)
