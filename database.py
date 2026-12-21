@@ -92,6 +92,16 @@ def initialize_database(database_path: Path | None = None) -> None:
                 FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS camera_source_connections (
+                source_id TEXT PRIMARY KEY REFERENCES camera_sources(source_id) ON DELETE CASCADE,
+                host TEXT NOT NULL,
+                onvif_port INTEGER NOT NULL,
+                rtsp_uri TEXT NOT NULL,
+                username TEXT NOT NULL,
+                password_ciphertext TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+
             CREATE TABLE IF NOT EXISTS store_camera_configs (
                 store_id INTEGER PRIMARY KEY,
                 host TEXT NOT NULL,

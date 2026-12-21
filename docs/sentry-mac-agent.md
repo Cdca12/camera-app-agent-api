@@ -1,6 +1,6 @@
 # Agente Sentry Test en macOS
 
-El proceso `scripts/run_sentry_mac.py` publica por HTTPS el inventario de cámaras y un latido de estado. No inicia FastAPI ni abre un puerto. La conexión sale de la Mac hacia `SENTRY_INVENTORY_URL`; no recibe video, credenciales RTSP ni solicitudes desde Sentry.
+El proceso `scripts/run_sentry_mac.py` publica por HTTPS el inventario de cámaras y un latido de estado. También abre la configuración de cámaras **sólo en `127.0.0.1:8765`**. No acepta conexiones desde la red ni desde Sentry. La sincronización hacia `SENTRY_INVENTORY_URL` es saliente; no envía video, rutas RTSP ni contraseñas.
 
 ## Instalación de Depa Carlos
 
@@ -21,7 +21,7 @@ Para consultar el servicio:
 launchctl print gui/$(id -u)/com.sentry.test.agent
 ```
 
-El servicio se inicia cuando el usuario entra a macOS y se reinicia si falla. Al apagar o poner en reposo la Mac deja de enviar latidos; Sentry marcará la conexión como demorada y luego desconectada. La captura de una cámara IP nueva aún no está implementada en este proceso.
+El servicio se inicia cuando el usuario entra a macOS y se reinicia si falla. Al apagar o poner en reposo la Mac deja de enviar latidos; Sentry marcará la conexión como demorada y luego desconectada. En la propia Mac, `http://127.0.0.1:8765/` permite comprobar una imagen ONVIF antes de guardar la cámara. La contraseña se cifra en la base local con una llave privada junto a ella. La cámara queda en el inventario local con el análisis apagado; luego se añade desde el catálogo de Sentry.
 
 ## Raspberry de Corporativo 120
 

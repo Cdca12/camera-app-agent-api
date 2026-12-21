@@ -14,6 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from database import database_connection, get_store_by_code, initialize_database
 from sentry_sync import SentryInventorySync, run_sentry_inventory_monitor
+from sentry_local_camera import build_app
+import uvicorn
 
 
 def load_config(path: Path) -> None:
@@ -60,7 +62,14 @@ def main() -> int:
             success = service.sync_once()
             print("Sincronización correcta" if success else f"Sincronización pendiente: {service.status()['last_error']}")
             return 0 if success else 1
-        print(f"Sentry activo para {code}; sólo se realizan conexiones salientes.", flush=True)
+        local_app = build_app(database_path, code)
+        threading.Thread(
+            target=lambda: uvicorn.run(local_app, host='127.0.0.1', port=8765,
+                                       log_level='warning', access_log=False),
+            daemon=True,
+            name='sentry-local-camera-setup',
+        ).start()
+        print(f"Sentry activo para {code}; configuración sólo en 127.0.0.1:8765 y sincronización saliente.", flush=True)
         run_sentry_inventory_monitor(threading.Event(), service)
     except (OSError, ValueError) as error:
         print(f"No se pudo iniciar el agente: {error}", file=sys.stderr)
