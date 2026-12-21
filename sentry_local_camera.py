@@ -31,17 +31,19 @@ def _element(root: ET.Element, name: str) -> ET.Element | None:
     return next((item for item in root.iter() if item.tag.rsplit('}', 1)[-1] == name), None)
 
 
-def _onvif_call(url: str, action: str, body: str, username: str, password: str) -> ET.Element:
+def _onvif_call(url: str, action: str, body: str, username: str, password: str,
+                *, authenticated: bool = True) -> ET.Element:
     step = action.rsplit('/', 1)[-1]
     created = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     nonce = os.urandom(16)
     digest = base64.b64encode(hashlib.sha1(nonce + created.encode() + password.encode()).digest()).decode()
     header = f'''<wsse:Security xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"><wsse:UsernameToken><wsse:Username>{escape(username)}</wsse:Username><wsse:Password Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest">{digest}</wsse:Password><wsse:Nonce EncodingType="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary">{base64.b64encode(nonce).decode()}</wsse:Nonce><wsu:Created>{created}</wsu:Created></wsse:UsernameToken></wsse:Security>'''
-    payload = f'<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Header>{header}</s:Header><s:Body>{body}</s:Body></s:Envelope>'
+    security = f'<s:Header>{header}</s:Header>' if authenticated else ''
+    payload = f'<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">{security}<s:Body>{body}</s:Body></s:Envelope>'
     try:
         response = requests.post(url, data=payload.encode(), timeout=5,
                                  headers={'Content-Type': f'application/soap+xml; charset=utf-8; action="{action}"'},
-                                 auth=HTTPDigestAuth(username, password))
+                                 auth=HTTPDigestAuth(username, password) if authenticated else None)
         root = ET.fromstring(response.content)
     except requests.Timeout as error:
         raise ValueError(f'La cámara no respondió a {step} a tiempo. Intenta de nuevo.') from error
@@ -60,7 +62,8 @@ def _stream_uri(host: str, port: int, username: str, password: str) -> str:
         raise ValueError('Escribe una dirección IPv4 privada de tu red local.')
     device = f'http://{host}:{port}/onvif/device_service'
     capabilities = _onvif_call(device, 'http://www.onvif.org/ver10/device/wsdl/GetCapabilities',
-                               '<tds:GetCapabilities xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><tds:Category>Media</tds:Category></tds:GetCapabilities>', username, password)
+                               '<tds:GetCapabilities xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><tds:Category>Media</tds:Category></tds:GetCapabilities>', username, password,
+                               authenticated=False)
     media = _element(capabilities, 'Media')
     xaddr = _element(media, 'XAddr') if media is not None else None
     media_url = xaddr.text if xaddr is not None and xaddr.text else f'http://{host}:{port}/onvif/media_service'
