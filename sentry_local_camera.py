@@ -136,7 +136,7 @@ def probe_local_cameras(database_path: Path, store_code: str) -> None:
             connection.commit()
 
 
-def capture_saved_camera(database_path: Path, store_code: str, source_id: str) -> bytes:
+def saved_camera_uri(database_path: Path, store_code: str, source_id: str) -> str:
     if not re.fullmatch(r'[0-9a-f-]{36}', source_id, re.I):
         raise ValueError('Cámara no encontrada en este equipo.')
     store = get_store_by_code(store_code, database_path)
@@ -153,7 +153,11 @@ def capture_saved_camera(database_path: Path, store_code: str, source_id: str) -
     uri = urlunsplit((parts.scheme,
         f'{quote(row["username"], safe="")}:{quote(password, safe="")}@{parts.netloc}',
         parts.path, parts.query, ''))
-    return _capture(uri)
+    return uri
+
+
+def capture_saved_camera(database_path: Path, store_code: str, source_id: str) -> bytes:
+    return _capture(saved_camera_uri(database_path, store_code, source_id))
 
 
 class CameraInput(BaseModel):

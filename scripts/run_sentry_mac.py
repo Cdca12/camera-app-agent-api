@@ -15,8 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from database import database_connection, get_store_by_code, initialize_database
 from sentry_sync import SentryInventorySync, run_sentry_inventory_monitor
 from sentry_local_camera import build_app, probe_local_cameras
-from sentry_detection import run_detection_monitor
 from sentry_alerts import SentryAlertClient
+from sentry_pipeline import FaceCandidateBuffer, run_sentry_capture, run_sentry_matcher
 import uvicorn
 
 
@@ -76,10 +76,13 @@ def main() -> int:
                 probe_local_cameras(database_path, code)
                 threading.Event().wait(60)
         threading.Thread(target=monitor_signal, daemon=True, name='sentry-camera-signal').start()
-        threading.Thread(target=run_detection_monitor,
-                         args=(threading.Event(), database_path, code),
-                         kwargs={'alert_client': SentryAlertClient()},
-                         daemon=True, name='sentry-face-detection').start()
+        candidates = FaceCandidateBuffer()
+        threading.Thread(target=run_sentry_capture,
+                         args=(threading.Event(), database_path, code, candidates),
+                         daemon=True, name='sentry-camera-capture').start()
+        threading.Thread(target=run_sentry_matcher,
+                         args=(threading.Event(), database_path, candidates, SentryAlertClient()),
+                         daemon=True, name='sentry-face-comparison').start()
         print(f"Sentry activo para {code}; configuración sólo en 127.0.0.1:8765 y sincronización saliente.", flush=True)
         run_sentry_inventory_monitor(threading.Event(), service)
     except (OSError, ValueError) as error:
