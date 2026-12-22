@@ -113,11 +113,16 @@ def probe_local_cameras(database_path: Path, store_code: str) -> None:
     if not store:
         return
     with database_connection(database_path) as connection:
-        rows = connection.execute('''SELECT s.source_id,c.rtsp_uri,c.username,c.password_ciphertext
+        rows = connection.execute('''SELECT s.source_id,s.thumbnail_updated_at,c.rtsp_uri,c.username,c.password_ciphertext
             FROM camera_sources s JOIN camera_source_connections c ON c.source_id=s.source_id
             WHERE s.store_id=?''', (store['id'],)).fetchall()
     for row in rows:
         image = None
+        now = datetime.now(timezone.utc)
+        try:
+            age = (now - datetime.fromisoformat(row['thumbnail_updated_at'])).total_seconds()
+        except (TypeError, ValueError):
+            age = float('inf')
         try:
             password = decrypt_local_secret(row['password_ciphertext'], database_path)
             parts = urlsplit(row['rtsp_uri'])
@@ -129,9 +134,12 @@ def probe_local_cameras(database_path: Path, store_code: str) -> None:
             pass
         with database_connection(database_path) as connection:
             connection.execute('''UPDATE camera_sources SET reachable=?,checked_at=?,
-                thumbnail_jpeg=COALESCE(?,thumbnail_jpeg),updated_at=CURRENT_TIMESTAMP
-                WHERE source_id=?''', (int(image is not None), datetime.now(timezone.utc).isoformat(),
-                                       image, row['source_id']))
+                thumbnail_jpeg=COALESCE(?,thumbnail_jpeg),
+                thumbnail_updated_at=COALESCE(?,thumbnail_updated_at),updated_at=CURRENT_TIMESTAMP
+                WHERE source_id=?''', (int(image is not None), now.isoformat(),
+                                       image if age >= 600 else None,
+                                       now.isoformat() if image is not None and age >= 600 else None,
+                                       row['source_id']))
             connection.commit()
 
 
@@ -201,8 +209,8 @@ def build_app(database_path: Path, store_code: str) -> FastAPI:
             channels = [int(row[0]) for row in connection.execute('SELECT channel FROM camera_sources WHERE store_id=?', (store['id'],)) if str(row[0]).isdigit()]
             channel = max(channels, default=0) + 1
             source_id = str(uuid.uuid4())
-            connection.execute('INSERT INTO camera_sources(source_id,store_id,name,channel,thumbnail_jpeg) VALUES(?,?,?,?,?)',
-                               (source_id, store['id'], values.name.strip(), str(channel), image))
+            connection.execute('INSERT INTO camera_sources(source_id,store_id,name,channel,thumbnail_jpeg,thumbnail_updated_at) VALUES(?,?,?,?,?,?)',
+                               (source_id, store['id'], values.name.strip(), str(channel), image, datetime.now(timezone.utc).isoformat()))
             connection.execute('INSERT INTO camera_source_connections(source_id,host,onvif_port,rtsp_uri,username,password_ciphertext) VALUES(?,?,?,?,?,?)',
                                (source_id, values.host, values.onvif_port,
                                 uri.replace(f'{quote(values.username, safe="")}:{quote(values.password, safe="")}@', ''),

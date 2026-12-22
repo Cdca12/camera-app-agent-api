@@ -87,6 +87,7 @@ def initialize_database(database_path: Path | None = None) -> None:
                 name TEXT NOT NULL,
                 channel TEXT NOT NULL,
                 thumbnail_jpeg BLOB,
+                thumbnail_updated_at TEXT,
                 reachable INTEGER,
                 checked_at TEXT,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -215,6 +216,8 @@ def initialize_database(database_path: Path | None = None) -> None:
             connection.execute("ALTER TABLE camera_sources ADD COLUMN reachable INTEGER")
         if "checked_at" not in source_columns:
             connection.execute("ALTER TABLE camera_sources ADD COLUMN checked_at TEXT")
+        if "thumbnail_updated_at" not in source_columns:
+            connection.execute("ALTER TABLE camera_sources ADD COLUMN thumbnail_updated_at TEXT")
         for camera in connection.execute(
             "SELECT store_id, name, channel, thumbnail_jpeg FROM cameras"
         ).fetchall():
@@ -238,7 +241,7 @@ def initialize_database(database_path: Path | None = None) -> None:
 def get_camera_sources(store_id: int, database_path: Path | None = None) -> list[dict]:
     with database_connection(database_path) as connection:
         rows = connection.execute(
-            """SELECT s.source_id,s.name,s.channel,s.thumbnail_jpeg,s.updated_at,s.reachable,s.checked_at,
+            """SELECT s.source_id,s.name,s.channel,s.thumbnail_jpeg,s.thumbnail_updated_at,s.updated_at,s.reachable,s.checked_at,
                COALESCE(c.collection_enabled,0) AS cameraapp_collecting
                FROM camera_sources s LEFT JOIN cameras c
                ON c.store_id=s.store_id AND c.channel=s.channel AND c.is_active=1

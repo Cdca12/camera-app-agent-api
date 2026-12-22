@@ -37,7 +37,9 @@ class SentryInventorySync:
         store = get_store_by_code(self.store_code, self.database_path)
         if not store:
             return False
+        state = get_central_sync_state(self.database_path)
         cameras = []
+        sent_thumbnails = []
         for source in get_camera_sources(store["id"], self.database_path):
             try:
                 channel = int(source["channel"])
@@ -53,12 +55,15 @@ class SentryInventorySync:
             }
             if source["reachable"] is not None:
                 entry["reachable"] = bool(source["reachable"])
-            if source["thumbnail_jpeg"]:
+                entry["checked_at"] = source["checked_at"]
+            thumbnail_key = f'sentry_thumbnail_sent_{source["source_id"]}'
+            thumbnail_version = source["thumbnail_updated_at"] or 'initial'
+            if source["thumbnail_jpeg"] and state.get(thumbnail_key) != thumbnail_version:
                 entry["thumbnail_base64"] = base64.b64encode(source["thumbnail_jpeg"]).decode("ascii")
+                sent_thumbnails.append((thumbnail_key, thumbnail_version))
             cameras.append(entry)
         body = json.dumps({"cameras": cameras}, sort_keys=True, separators=(",", ":")).encode("utf-8")
         digest = hashlib.sha256(body).hexdigest()
-        state = get_central_sync_state(self.database_path)
         unchanged = state.get("sentry_inventory_digest") == digest
         if unchanged:
             last_heartbeat = state.get("sentry_inventory_last_heartbeat_at")
@@ -90,6 +95,8 @@ class SentryInventorySync:
             set_central_sync_state("sentry_inventory_last_sync_at", now, self.database_path)
         set_central_sync_state("sentry_inventory_last_heartbeat_at", now, self.database_path)
         set_central_sync_state("sentry_inventory_last_error", None, self.database_path)
+        for key, version in sent_thumbnails:
+            set_central_sync_state(key, version, self.database_path)
         return True
 
 

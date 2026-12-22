@@ -82,6 +82,39 @@ class SentryInventoryTests(unittest.TestCase):
         self.assertEqual(len(sent), 2)
         self.assertEqual(sent[1], b'{"cameras":[]}')
 
+    def test_thumbnail_is_not_uploaded_on_each_signal_check(self):
+        create_camera(self.store_id, "Entrada", "302", database_path=self.path)
+        with database_connection(self.path) as connection:
+            connection.execute("UPDATE camera_sources SET thumbnail_jpeg=?,thumbnail_updated_at=?,reachable=1,checked_at=?",
+                               (b'\xff\xd8\xfftest', '2026-12-22T00:00:00+00:00', '2026-12-22T00:00:00+00:00'))
+            connection.commit()
+        sent = []
+
+        class Response:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+
+        def capture(request, timeout):
+            sent.append(request.data)
+            return Response()
+
+        with patch.dict("os.environ", {
+            "SENTRY_INVENTORY_URL": "https://example.test/api/cameras/edge-sync",
+            "SENTRY_EDGE_SYNC_KEY": "test-key",
+            "CAMERA_APP_LOCAL_STORE_CODE": "maja-corpo",
+        }), patch("sentry_sync.urlopen", side_effect=capture):
+            sync = SentryInventorySync(self.path)
+            self.assertTrue(sync.sync_once())
+            with database_connection(self.path) as connection:
+                connection.execute("UPDATE camera_sources SET checked_at=?", ('2026-12-22T00:01:00+00:00',))
+                connection.commit()
+            self.assertTrue(sync.sync_once())
+        self.assertEqual(len(sent), 2)
+        self.assertIn(b'thumbnail_base64', sent[0])
+        self.assertNotIn(b'thumbnail_base64', sent[1])
+        self.assertIn(b'checked_at', sent[1])
+
 
 if __name__ == "__main__":
     unittest.main()
