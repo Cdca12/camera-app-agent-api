@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from database import database_connection, get_store_by_code, initialize_database
 from sentry_sync import SentryInventorySync, run_sentry_inventory_monitor
-from sentry_local_camera import build_app
+from sentry_local_camera import build_app, probe_local_cameras
 import uvicorn
 
 
@@ -69,6 +69,11 @@ def main() -> int:
             daemon=True,
             name='sentry-local-camera-setup',
         ).start()
+        def monitor_signal():
+            while True:
+                probe_local_cameras(database_path, code)
+                threading.Event().wait(60)
+        threading.Thread(target=monitor_signal, daemon=True, name='sentry-camera-signal').start()
         print(f"Sentry activo para {code}; configuración sólo en 127.0.0.1:8765 y sincronización saliente.", flush=True)
         run_sentry_inventory_monitor(threading.Event(), service)
     except (OSError, ValueError) as error:

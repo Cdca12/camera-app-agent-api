@@ -51,6 +51,8 @@ class SentryInventorySync:
                 "channel": channel,
                 "cameraapp_collecting": bool(source["cameraapp_collecting"]),
             }
+            if source["reachable"] is not None:
+                entry["reachable"] = bool(source["reachable"])
             if source["thumbnail_jpeg"]:
                 entry["thumbnail_base64"] = base64.b64encode(source["thumbnail_jpeg"]).decode("ascii")
             cameras.append(entry)

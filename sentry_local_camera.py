@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from PIL import Image
 from requests.auth import HTTPDigestAuth
 
-from credential_store import encrypt_local_secret
+from credential_store import decrypt_local_secret, encrypt_local_secret
 from database import database_connection, get_store_by_code
 from sentry_sync import SentryInventorySync
 
@@ -105,6 +105,34 @@ def _capture(uri: str) -> bytes:
         return output.getvalue()
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ValueError('No se pudo obtener una imagen RTSP dentro del tiempo de espera.') from error
+
+
+def probe_local_cameras(database_path: Path, store_code: str) -> None:
+    """Check only locally configured streams; never send their URI or password."""
+    store = get_store_by_code(store_code, database_path)
+    if not store:
+        return
+    with database_connection(database_path) as connection:
+        rows = connection.execute('''SELECT s.source_id,c.rtsp_uri,c.username,c.password_ciphertext
+            FROM camera_sources s JOIN camera_source_connections c ON c.source_id=s.source_id
+            WHERE s.store_id=?''', (store['id'],)).fetchall()
+    for row in rows:
+        image = None
+        try:
+            password = decrypt_local_secret(row['password_ciphertext'], database_path)
+            parts = urlsplit(row['rtsp_uri'])
+            uri = urlunsplit((parts.scheme,
+                f'{quote(row["username"], safe="")}:{quote(password, safe="")}@{parts.netloc}',
+                parts.path, parts.query, ''))
+            image = _capture(uri)
+        except (ValueError, OSError):
+            pass
+        with database_connection(database_path) as connection:
+            connection.execute('''UPDATE camera_sources SET reachable=?,checked_at=?,
+                thumbnail_jpeg=COALESCE(?,thumbnail_jpeg),updated_at=CURRENT_TIMESTAMP
+                WHERE source_id=?''', (int(image is not None), datetime.now(timezone.utc).isoformat(),
+                                       image, row['source_id']))
+            connection.commit()
 
 
 class CameraInput(BaseModel):
