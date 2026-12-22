@@ -4,9 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Sentry · Configurar cámara nueva</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
   <style>
-    :root{font-family:Inter,system-ui,sans-serif;color:#233a33;background:#f1f3ef}
+    :root{font-family:'DM Sans',system-ui,sans-serif;color:#233a33;background:#f1f3ef}
     *{box-sizing:border-box}body{margin:0}
+    h1,strong{font-family:Manrope,system-ui,sans-serif}
     header{background:#182629;color:#fff;padding:24px max(24px,calc((100% - 720px)/2))}
     header span{color:#a8c9c2}main{max-width:720px;margin:45px auto;padding:0 20px}
     h1{font-size:32px;margin:0 0 8px}p{color:#4c665a;line-height:1.55}
@@ -14,7 +18,9 @@
     label{display:grid;gap:8px;margin:16px 0;font-weight:600}
     input{width:100%;padding:13px;border:1px solid #bdd1c5;border-radius:9px;font:inherit}
     button,.button{display:inline-flex;align-items:center;justify-content:center;padding:14px 22px;border:0;border-radius:10px;background:#236b5c;color:#fff;font:inherit;font-weight:700;cursor:pointer;text-decoration:none}
-    button:disabled{opacity:.5;cursor:wait}.secondary{background:#fff;color:#236b5c;border:1px solid #a6c7ba}
+    button:hover{background:#195346}button:disabled{opacity:.5;cursor:wait}.secondary{background:#fff;color:#236b5c;border:1px solid #a6c7ba}.secondary:hover{background:#eaf2ec}
+    :focus-visible{outline:2px solid #398b76;outline-offset:3px}
+    ::selection{background:#9bd3bd;color:#173f33}
     .actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
     #preview{display:none;margin:20px 0}#preview img{display:block;max-width:100%;border-radius:12px}
     .notice{display:none;margin-top:18px;padding:14px 17px;border:1px solid #bad8c7;border-radius:10px;background:#e9f3eb;color:#245b48;font-weight:600;line-height:1.5}
