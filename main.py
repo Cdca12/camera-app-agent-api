@@ -41,9 +41,12 @@ from captured_events import record_captured_faces
 from camera_preview import build_camera_preview, build_scan_preview
 from central_sync import CentralSyncService, run_central_sync_monitor
 from sentry_sync import SentryInventorySync, run_sentry_inventory_monitor
+from sentry_detection import run_detection_monitor
 from collection_buffer import BufferedCameraFrame, CameraFrameBuffer
 from database import (
     ensure_local_store,
+    get_camera_sources,
+    get_database_path,
     get_store_by_code,
     get_test_database_path,
     initialize_operational_database,
@@ -126,6 +129,8 @@ central_sync_stop = threading.Event()
 central_sync_thread: threading.Thread | None = None
 sentry_sync_stop = threading.Event()
 sentry_sync_thread: threading.Thread | None = None
+sentry_detection_stop = threading.Event()
+sentry_detection_thread: threading.Thread | None = None
 face_detector = cv2.CascadeClassifier(
     cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
 )
@@ -194,6 +199,34 @@ def start_sentry_inventory_monitor() -> None:
         daemon=True,
     )
     sentry_sync_thread.start()
+    start_sentry_detection_monitor()
+
+
+def capture_sentry_camera(source_id: str) -> np.ndarray:
+    code = os.getenv('CAMERA_APP_LOCAL_STORE_CODE', 'local').strip().lower() or 'local'
+    store = get_store_by_code(code)
+    if not store:
+        raise ValueError('local_store_missing')
+    source = next((item for item in get_camera_sources(store['id'])
+                   if item['source_id'] == source_id), None)
+    if not source:
+        raise ValueError('camera_not_found')
+    return capture_camera_frame(str(source['channel']), store_id=store['id'])
+
+
+def start_sentry_detection_monitor() -> None:
+    global sentry_detection_thread
+    if sentry_detection_thread and sentry_detection_thread.is_alive():
+        return
+    sentry_detection_stop.clear()
+    code = os.getenv('CAMERA_APP_LOCAL_STORE_CODE', 'local').strip().lower() or 'local'
+    sentry_detection_thread = threading.Thread(
+        target=run_detection_monitor,
+        args=(sentry_detection_stop, get_database_path(), code),
+        kwargs={'capture_frame': capture_sentry_camera},
+        name='sentry-face-detection', daemon=True,
+    )
+    sentry_detection_thread.start()
 
 
 @app.on_event("shutdown")
@@ -201,6 +234,7 @@ def stop_collection_monitor() -> None:
     collection_monitor_stop.set()
     central_sync_stop.set()
     sentry_sync_stop.set()
+    sentry_detection_stop.set()
 
 
 def get_allowed_origins() -> list[str]:

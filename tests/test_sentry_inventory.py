@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import tempfile
+import io
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from configuration import create_camera, delete_camera
-from database import database_connection, get_camera_sources, initialize_database, set_central_sync_state
+from database import database_connection, get_camera_sources, get_central_sync_state, initialize_database, set_central_sync_state
 from sentry_sync import SentryInventorySync
 
 
@@ -37,8 +39,9 @@ class SentryInventoryTests(unittest.TestCase):
         create_camera(self.store_id, "Entrada", "302", database_path=self.path)
         sent = []
 
-        class Response:
+        class Response(io.BytesIO):
             status = 200
+            def __init__(self): super().__init__(b'{"analysis_enabled":[]}')
             def __enter__(self): return self
             def __exit__(self, *args): return False
 
@@ -61,8 +64,9 @@ class SentryInventoryTests(unittest.TestCase):
     def test_unchanged_inventory_sends_small_heartbeat_after_a_minute(self):
         sent = []
 
-        class Response:
+        class Response(io.BytesIO):
             status = 200
+            def __init__(self): super().__init__(b'{"analysis_enabled":[]}')
             def __enter__(self): return self
             def __exit__(self, *args): return False
 
@@ -90,8 +94,9 @@ class SentryInventoryTests(unittest.TestCase):
             connection.commit()
         sent = []
 
-        class Response:
+        class Response(io.BytesIO):
             status = 200
+            def __init__(self): super().__init__(b'{"analysis_enabled":[]}')
             def __enter__(self): return self
             def __exit__(self, *args): return False
 
@@ -114,6 +119,24 @@ class SentryInventoryTests(unittest.TestCase):
         self.assertIn(b'thumbnail_base64', sent[0])
         self.assertNotIn(b'thumbnail_base64', sent[1])
         self.assertIn(b'checked_at', sent[1])
+
+    def test_server_controls_only_local_cameras(self):
+        create_camera(self.store_id, 'Entrada', '302', database_path=self.path)
+        source_id = get_camera_sources(self.store_id, self.path)[0]['source_id']
+
+        class Response(io.BytesIO):
+            status = 200
+            def __init__(self):
+                super().__init__(json.dumps({'analysis_enabled': [source_id,
+                    '00000000-0000-0000-0000-000000000000']}).encode())
+
+        with patch.dict('os.environ', {
+            'SENTRY_INVENTORY_URL': 'https://example.test/api/cameras/edge-sync',
+            'SENTRY_EDGE_SYNC_KEY': 'test-key',
+            'CAMERA_APP_LOCAL_STORE_CODE': 'maja-corpo',
+        }), patch('sentry_sync.urlopen', return_value=Response()):
+            self.assertTrue(SentryInventorySync(self.path).sync_once())
+        self.assertEqual(json.loads(get_central_sync_state(self.path)['sentry_analysis_enabled']), [source_id])
 
 
 if __name__ == "__main__":

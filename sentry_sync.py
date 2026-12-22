@@ -83,10 +83,19 @@ class SentryInventorySync:
                 if response.status != 200:
                     set_central_sync_state("sentry_inventory_last_error", f"HTTP {response.status}", self.database_path)
                     return False
+                reply = json.load(response)
+                enabled = reply.get('analysis_enabled', [])
+                if not isinstance(enabled, list) or any(not isinstance(value, str) for value in enabled):
+                    raise ValueError('invalid_analysis_config')
+                local_ids = {camera['id'] for camera in cameras} if not unchanged else {
+                    source['source_id'] for source in get_camera_sources(store['id'], self.database_path)
+                }
+                set_central_sync_state('sentry_analysis_enabled',
+                                       json.dumps(sorted(set(enabled) & local_ids)), self.database_path)
         except HTTPError as error:
             set_central_sync_state("sentry_inventory_last_error", f"HTTP {error.code}", self.database_path)
             return False
-        except (URLError, OSError) as error:
+        except (URLError, OSError, ValueError) as error:
             set_central_sync_state("sentry_inventory_last_error", type(error).__name__, self.database_path)
             return False
         now = datetime.now(timezone.utc).isoformat()

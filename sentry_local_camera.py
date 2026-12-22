@@ -6,6 +6,7 @@ import base64
 import hashlib
 import io
 import ipaddress
+import json
 import os
 import re
 import secrets
@@ -26,7 +27,7 @@ from PIL import Image
 from requests.auth import HTTPDigestAuth
 
 from credential_store import decrypt_local_secret, encrypt_local_secret
-from database import database_connection, get_store_by_code
+from database import database_connection, get_central_sync_state, get_store_by_code
 from sentry_sync import SentryInventorySync
 
 
@@ -191,6 +192,19 @@ def build_app(database_path: Path, store_code: str) -> FastAPI:
                 (store['id'],),
             ).fetchall()
         return {'items': [{'id': row['source_id'], 'name': row['name']} for row in rows]}
+
+    @app.get('/detection-status')
+    def detection_status(request: Request):
+        check(request)
+        state = get_central_sync_state(database_path)
+        try:
+            enabled = json.loads(state.get('sentry_analysis_enabled') or '[]')
+        except ValueError:
+            enabled = []
+        return {'enabled': enabled, 'cameras': {
+            source_id: json.loads(state[f'sentry_detection_{source_id}'])
+            for source_id in enabled if state.get(f'sentry_detection_{source_id}')
+        }}
 
     @app.get('/view', response_class=HTMLResponse)
     def view_camera(id: str, request: Request):
