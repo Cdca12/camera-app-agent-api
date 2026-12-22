@@ -6,7 +6,8 @@ El proceso `scripts/run_sentry_mac.py` publica por HTTPS el inventario de cámar
 
 - Configuración privada: `~/Library/Application Support/Sentry Agent/test/agent.env` (permisos `600`).
 - Base local: `~/Library/Application Support/Sentry Agent/test/agent.db`.
-- Servicio del usuario: `~/Library/LaunchAgents/com.sentry.test.agent.plist`.
+- Aplicación local: `~/Applications/Sentry Test Agent.app` (fuente en `macos/SentryTestAgent`).
+- Inicio de sesión: `~/Library/LaunchAgents/com.sentry.test.agent.plist` abre la aplicación mediante Launch Services. La app inicia el proceso Python y lo cierra cuando termina.
 - La clave de este equipo se registra en Sentry Test sólo mediante su huella SHA-256, vinculada a una tienda. Nunca se guarda en Git.
 
 Para comprobar una sincronización puntual:
@@ -21,7 +22,9 @@ Para consultar el servicio:
 launchctl print gui/$(id -u)/com.sentry.test.agent
 ```
 
-El servicio se inicia cuando el usuario entra a macOS y se reinicia si falla. Al apagar o poner en reposo la Mac deja de enviar latidos; Sentry marcará la conexión como demorada y luego desconectada. En la propia Mac, `http://127.0.0.1:8765/` permite comprobar una imagen ONVIF antes de guardar la cámara. La contraseña se cifra en la base local con una llave privada junto a ella. La cámara queda en el inventario local con el análisis apagado; luego se añade desde el catálogo de Sentry.
+La aplicación se abre cuando el usuario entra a macOS. Si el proceso termina durante la sesión, es necesario volver a abrir `Sentry Test Agent.app`; el trabajo de reinicio automático queda pendiente. Al apagar o poner en reposo la Mac deja de enviar latidos; Sentry marcará la conexión como demorada y luego desconectada. En la propia Mac, `http://127.0.0.1:8765/` permite comprobar una imagen ONVIF antes de guardar la cámara. La contraseña se cifra en la base local con una llave privada junto a ella. La cámara queda en el inventario local con el análisis apagado; luego se añade desde el catálogo de Sentry.
+
+En macOS 15 o posterior, los agentes de `launchd` no reciben automáticamente permiso de red local. Por eso el trabajo de inicio abre la aplicación mediante `/usr/bin/open`, con `NSLocalNetworkUsageDescription` en su `Info.plist`. El usuario debe permitir **Sentry Test Agent** en Configuración del Sistema → Privacidad y seguridad → Red local. Una ejecución directa de Python como LaunchAgent no puede llegar a la cámara en esta instalación.
 
 ## Raspberry de Corporativo 120
 

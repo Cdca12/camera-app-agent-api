@@ -9,6 +9,7 @@ import ipaddress
 import os
 import secrets
 import subprocess
+import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,6 +50,8 @@ def _onvif_call(url: str, action: str, body: str, username: str, password: str,
     except requests.Timeout as error:
         raise ValueError(f'La cámara no respondió a {step} a tiempo. Intenta de nuevo.') from error
     except requests.RequestException as error:
+        if step == 'GetCapabilities':
+            print(f'ONVIF local GetCapabilities: {type(error).__name__}: {error}', file=sys.stderr, flush=True)
         raise ValueError(f'No se pudo conectar con ONVIF durante {step}. Comprueba la dirección y el puerto.') from error
     except ET.ParseError as error:
         raise ValueError(f'La cámara devolvió una respuesta ONVIF inválida durante {step}.') from error
