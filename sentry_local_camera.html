@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sentry · Configurar cámara nueva</title>
+  <style>
+    :root{font-family:Inter,system-ui,sans-serif;color:#233a33;background:#f1f3ef}
+    *{box-sizing:border-box}body{margin:0}
+    header{background:#182629;color:#fff;padding:24px max(24px,calc((100% - 720px)/2))}
+    header span{color:#a8c9c2}main{max-width:720px;margin:45px auto;padding:0 20px}
+    h1{font-size:32px;margin:0 0 8px}p{color:#4c665a;line-height:1.55}
+    .card{background:#fff;border:1px solid #d6e3dc;border-radius:18px;padding:28px;margin-top:24px}
+    label{display:grid;gap:8px;margin:16px 0;font-weight:600}
+    input{width:100%;padding:13px;border:1px solid #bdd1c5;border-radius:9px;font:inherit}
+    button,.button{display:inline-flex;align-items:center;justify-content:center;padding:14px 22px;border:0;border-radius:10px;background:#236b5c;color:#fff;font:inherit;font-weight:700;cursor:pointer;text-decoration:none}
+    button:disabled{opacity:.5;cursor:wait}.secondary{background:#fff;color:#236b5c;border:1px solid #a6c7ba}
+    .actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+    #preview{display:none;margin:20px 0}#preview img{display:block;max-width:100%;border-radius:12px}
+    .notice{display:none;margin-top:18px;padding:14px 17px;border:1px solid #bad8c7;border-radius:10px;background:#e9f3eb;color:#245b48;font-weight:600;line-height:1.5}
+    .notice.error{border-color:#e5c8c0;background:#fbefec;color:#934b3e}
+    .notice.info{border-color:#d8e1d9;background:#f4f7f3;color:#526e60}
+    #after-save{display:none}a.text-link{color:#236b5c}
+    @media(max-width:600px){main{margin:28px auto}.card{padding:20px}.actions>*{width:100%}}
+  </style>
+</head>
+<body>
+  <header><strong>Sentry</strong><br><span>Configuración local · Depa Carlos</span></header>
+  <main>
+    <h1>Configurar cámara nueva</h1>
+    <p>La contraseña y el video permanecen en esta Mac. Sentry recibe sólo el nombre y una miniatura para elegir la cámara.</p>
+    <section class="card">
+      <label>Nombre de la cámara<input id="name" value="Security Camera" maxlength="100"></label>
+      <label>Dirección local<input id="host" value="192.168.0.108"></label>
+      <label>Puerto ONVIF<input id="port" type="number" value="5000"></label>
+      <label>Usuario ONVIF<input id="username" value="admin" autocomplete="username"></label>
+      <label>Contraseña ONVIF<input id="password" type="password" autocomplete="new-password"></label>
+      <button id="test" type="button">Comprobar imagen</button>
+      <div id="result" class="notice" role="status" aria-live="polite"></div>
+      <div id="preview"></div>
+      <div class="actions"><button id="save" type="button" style="display:none">Guardar en el equipo local</button></div>
+      <div id="after-save" class="actions">
+        <button id="add-to-sentry" type="button">Agregar cámara</button>
+        <a class="button secondary" href="https://sentry-frontend-test-two.vercel.app/#cameras">Volver a Cámaras</a>
+      </div>
+    </section>
+    <p><a class="text-link" href="https://sentry-frontend-test-two.vercel.app/#cameras">Volver a Sentry Test</a></p>
+  </main>
+  <script>
+    const token='__TOKEN__';let ticket=null;let savedId=null;
+    const el=id=>document.getElementById(id);
+    const status=(message,kind='success')=>{const node=el('result');node.textContent=message;node.className=`notice ${kind}`;node.style.display='block'};
+    async function post(path,body){
+      const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Sentry-Local-Token':token},body:JSON.stringify(body)});
+      const data=await response.json();
+      if(!response.ok)throw Error(data.detail||'No se pudo completar la operación.');
+      return data;
+    }
+    el('test').onclick=async()=>{
+      el('test').disabled=true;el('save').style.display='none';el('after-save').style.display='none';el('preview').style.display='none';status('Comprobando la señal…','info');
+      try{
+        const data=await post('/test',{name:el('name').value.trim(),host:el('host').value.trim(),onvif_port:Number(el('port').value),username:el('username').value.trim(),password:el('password').value});
+        ticket=data.ticket;const image=document.createElement('img');image.src=data.preview;image.alt='Imagen comprobada de la cámara';el('preview').replaceChildren(image);el('preview').style.display='block';el('save').style.display='inline-flex';status('Imagen comprobada. Revisa la vista antes de guardar.');
+      }catch(error){status(error.message,'error')}finally{el('test').disabled=false}
+    };
+    el('save').onclick=async()=>{
+      el('save').disabled=true;status('Guardando la cámara…','info');
+      try{
+        const data=await post('/save',{ticket});savedId=data.id;el('password').value='';el('save').style.display='none';el('after-save').style.display='flex';
+        status(data.synced?`${data.name} quedó configurada en esta Mac y disponible para añadirla a Sentry.`:`${data.name} quedó configurada en esta Mac. La sincronización con Sentry está pendiente.`);
+      }catch(error){status(error.message,'error')}finally{el('save').disabled=false}
+    };
+    el('add-to-sentry').onclick=()=>{
+      if(!savedId)return;
+      const destination=new URL('https://sentry-frontend-test-two.vercel.app/');
+      destination.searchParams.set('add_camera',savedId);
+      destination.searchParams.set('store','depa');
+      destination.hash='cameras';
+      location.href=destination.toString();
+    };
+    fetch('/configured').then(response=>response.json()).then(data=>{
+      if(savedId||!data.items?.length)return;
+      savedId=data.items[0].id;
+      el('after-save').style.display='flex';
+      status(`${data.items[0].name} ya está configurada en esta Mac. Puedes añadirla a Sentry.`);
+    }).catch(()=>{});
+  </script>
+</body>
+</html>

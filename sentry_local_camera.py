@@ -131,6 +131,19 @@ def build_app(database_path: Path, store_code: str) -> FastAPI:
         check(request)
         return SETUP_HTML.replace('__TOKEN__', csrf)
 
+    @app.get('/configured')
+    def configured(request: Request):
+        check(request)
+        store = get_store_by_code(store_code, database_path)
+        if not store:
+            return {'items': []}
+        with database_connection(database_path) as connection:
+            rows = connection.execute(
+                'SELECT source_id,name FROM camera_sources WHERE store_id=? ORDER BY updated_at DESC',
+                (store['id'],),
+            ).fetchall()
+        return {'items': [{'id': row['source_id'], 'name': row['name']} for row in rows]}
+
     @app.post('/test')
     def test_camera(values: CameraInput, request: Request):
         check(request)
@@ -168,13 +181,9 @@ def build_app(database_path: Path, store_code: str) -> FastAPI:
                                 values.username, encrypt_local_secret(values.password, database_path)))
             connection.commit()
         synced = SentryInventorySync(database_path).sync_once()
-        return {'name': values.name.strip(), 'channel': channel, 'synced': synced}
+        return {'id': source_id, 'name': values.name.strip(), 'channel': channel, 'synced': synced}
 
     return app
 
 
-SETUP_HTML = '''<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sentry · Configurar cámara nueva</title><style>
-:root{font-family:Inter,system-ui,sans-serif;color:#233a33;background:#f4f6f3}*{box-sizing:border-box}body{margin:0}header{background:#182629;color:white;padding:24px max(24px,calc((100% - 720px)/2))}header span{color:#a8c9c2}main{max-width:720px;margin:45px auto;padding:0 20px}h1{font-size:32px;margin:0 0 8px}p{color:#62796f;line-height:1.55}.card{background:white;border:1px solid #d6e3dc;border-radius:18px;padding:28px;margin-top:24px}label{display:grid;gap:8px;margin:16px 0;font-weight:600}input{width:100%;padding:13px;border:1px solid #bdd1c5;border-radius:9px;font:inherit}button{padding:14px 22px;border:0;border-radius:10px;background:#236b5c;color:white;font:inherit;font-weight:700;cursor:pointer}button:disabled{opacity:.5;cursor:wait}.secondary{background:white;color:#236b5c;border:1px solid #a6c7ba}img{max-width:100%;border-radius:12px}#result{margin-top:20px}#result.error{color:#a53e3e}#preview{display:none;margin:20px 0}#save{display:none}a{color:#236b5c}
-</style></head><body><header><strong>Sentry</strong><br><span>Configuración local · Depa Carlos</span></header><main><h1>Configurar cámara nueva</h1><p>La contraseña y el video permanecen en esta Mac. Sentry recibirá sólo el nombre y una miniatura para elegir la cámara.</p><section class="card"><label>Nombre de la cámara<input id="name" value="Security Camera" maxlength="100"></label><label>Dirección local<input id="host" value="192.168.0.108"></label><label>Puerto ONVIF<input id="port" type="number" value="5000"></label><label>Usuario ONVIF<input id="username" value="admin" autocomplete="username"></label><label>Contraseña ONVIF<input id="password" type="password" autocomplete="new-password"></label><button id="test">Comprobar imagen</button><div id="result" role="status"></div><img id="preview" alt="Imagen comprobada de la cámara"><button id="save">Guardar en el equipo local</button></section><p><a href="https://sentry-frontend-test-two.vercel.app/#cameras">Volver a Cámaras en Sentry Test</a></p></main><script>
-const token='__TOKEN__';let ticket=null;const el=id=>document.getElementById(id);const status=(msg,error=false)=>{el('result').textContent=msg;el('result').className=error?'error':''};async function post(path,body){const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Sentry-Local-Token':token},body:JSON.stringify(body)});const data=await response.json();if(!response.ok)throw Error(data.detail||'No se pudo completar la operación.');return data}el('test').onclick=async()=>{el('test').disabled=true;el('save').style.display='none';el('preview').style.display='none';status('Comprobando la señal…');try{const data=await post('/test',{name:el('name').value.trim(),host:el('host').value.trim(),onvif_port:Number(el('port').value),username:el('username').value.trim(),password:el('password').value});ticket=data.ticket;el('preview').src=data.preview;el('preview').style.display='block';el('save').style.display='inline-block';status('Imagen comprobada. Revisa la vista antes de guardar.')}catch(error){status(error.message,true)}finally{el('test').disabled=false}};el('save').onclick=async()=>{el('save').disabled=true;try{const data=await post('/save',{ticket});el('password').value='';el('save').style.display='none';status(data.synced?`${data.name} guardada y disponible en Sentry. Vuelve a la pestaña de Cámaras para añadirla.`:`${data.name} guardada en esta Mac. Vuelve a Cámaras en un momento para añadirla.`)}catch(error){status(error.message,true)}finally{el('save').disabled=false}};
-</script></body></html>'''
+SETUP_HTML = Path(__file__).with_name('sentry_local_camera.html').read_text(encoding='utf-8')
