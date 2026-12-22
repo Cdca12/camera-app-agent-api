@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sentry · Vista de cámara</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root{font-family:'DM Sans',system-ui,sans-serif;background:#f1f3ef;color:#233a33}
+    *{box-sizing:border-box}body{margin:0}header{padding:23px max(22px,calc((100% - 900px)/2));background:#182629;color:#fff}
+    header small{display:block;margin-top:4px;color:#a8c9c2}main{max-width:900px;margin:34px auto;padding:0 20px 45px}
+    h1{font:800 clamp(25px,4vw,34px)/1.2 Manrope,system-ui,sans-serif;margin:0 0 8px}
+    p{margin:0 0 20px;color:#526f61;line-height:1.55}.frame{display:grid;place-items:center;min-height:240px;aspect-ratio:16/9;border-radius:15px;overflow:hidden;background:#172426;color:#d9e9df}
+    .frame img{display:block;width:100%;height:100%;object-fit:contain}.notice{margin:16px 0;padding:12px 15px;border:1px solid #d2e3d5;border-radius:10px;background:#eaf3eb;color:#285b48}
+    .notice.error{border-color:#e5c8c0;background:#fbefec;color:#934b3e}.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+    button,a.button{display:inline-flex;align-items:center;justify-content:center;min-height:45px;padding:11px 18px;border:1px solid #246b5e;border-radius:10px;background:#246b5e;color:#fff;font:700 14px 'DM Sans',system-ui,sans-serif;text-decoration:none;cursor:pointer}
+    button:hover{background:#195346}.button.secondary{background:#fff;color:#2e6f60;border-color:#a7c7b8}.button.secondary:hover{background:#eaf2ec}
+    :focus-visible{outline:2px solid #398b76;outline-offset:3px}@media(max-width:600px){main{margin-top:25px}.frame{min-height:180px}.actions>*{flex:1}}
+  </style>
+</head>
+<body>
+  <header><strong>Sentry</strong><small>Vista local · Depa Carlos</small></header>
+  <main>
+    <h1>__CAMERA_NAME__</h1>
+    <p>Imagen actual de la cámara conectada a esta Mac. Esta vista sólo funciona mientras el equipo local está encendido.</p>
+    <div class="frame" id="frame">Conectando con la cámara…</div>
+    <div id="status" class="notice" role="status" aria-live="polite">Comprobando imagen…</div>
+    <div class="actions"><button id="refresh" type="button">Actualizar imagen</button><a class="button secondary" href="https://sentry-frontend-test-two.vercel.app/#cameras">Volver a Cámaras</a></div>
+  </main>
+  <script>
+    const token='__TOKEN__';const sourceId='__CAMERA_ID__';
+    const frame=document.getElementById('frame');const status=document.getElementById('status');
+    let activeUrl=null;let busy=false;let timer=null;
+    async function refresh(){
+      if(busy||document.hidden)return;
+      busy=true;document.getElementById('refresh').disabled=true;
+      try{
+        const response=await fetch('/snapshot',{method:'POST',headers:{'Content-Type':'application/json','X-Sentry-Local-Token':token},body:JSON.stringify({sourceId}),cache:'no-store'});
+        if(!response.ok)throw Error('No se pudo obtener una imagen. Revisa la señal de la cámara.');
+        const next=URL.createObjectURL(await response.blob());const image=document.createElement('img');image.alt='Imagen actual de la cámara';image.onload=()=>{if(activeUrl)URL.revokeObjectURL(activeUrl);activeUrl=next};image.src=next;frame.replaceChildren(image);
+        status.textContent=`Imagen recibida: ${new Date().toLocaleTimeString('es-MX')}`;status.className='notice';
+      }catch(error){status.textContent=error.message;status.className='notice error'}
+      finally{busy=false;document.getElementById('refresh').disabled=false;timer=setTimeout(refresh,3000)}
+    }
+    document.getElementById('refresh').onclick=()=>{clearTimeout(timer);refresh()};
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden){clearTimeout(timer);refresh()}});
+    window.addEventListener('pagehide',()=>{clearTimeout(timer);if(activeUrl)URL.revokeObjectURL(activeUrl)});
+    refresh();
+  </script>
+</body>
+</html>

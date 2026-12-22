@@ -7,6 +7,7 @@ import hashlib
 import io
 import ipaddress
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -19,7 +20,7 @@ from xml.etree import ElementTree as ET
 
 import requests
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 from PIL import Image
 from requests.auth import HTTPDigestAuth
@@ -113,16 +114,12 @@ def probe_local_cameras(database_path: Path, store_code: str) -> None:
     if not store:
         return
     with database_connection(database_path) as connection:
-        rows = connection.execute('''SELECT s.source_id,s.thumbnail_updated_at,c.rtsp_uri,c.username,c.password_ciphertext
+        rows = connection.execute('''SELECT s.source_id,c.rtsp_uri,c.username,c.password_ciphertext
             FROM camera_sources s JOIN camera_source_connections c ON c.source_id=s.source_id
             WHERE s.store_id=?''', (store['id'],)).fetchall()
     for row in rows:
         image = None
         now = datetime.now(timezone.utc)
-        try:
-            age = (now - datetime.fromisoformat(row['thumbnail_updated_at'])).total_seconds()
-        except (TypeError, ValueError):
-            age = float('inf')
         try:
             password = decrypt_local_secret(row['password_ciphertext'], database_path)
             parts = urlsplit(row['rtsp_uri'])
@@ -133,14 +130,29 @@ def probe_local_cameras(database_path: Path, store_code: str) -> None:
         except (ValueError, OSError):
             pass
         with database_connection(database_path) as connection:
-            connection.execute('''UPDATE camera_sources SET reachable=?,checked_at=?,
-                thumbnail_jpeg=COALESCE(?,thumbnail_jpeg),
-                thumbnail_updated_at=COALESCE(?,thumbnail_updated_at),updated_at=CURRENT_TIMESTAMP
-                WHERE source_id=?''', (int(image is not None), now.isoformat(),
-                                       image if age >= 600 else None,
-                                       now.isoformat() if image is not None and age >= 600 else None,
-                                       row['source_id']))
+            connection.execute('''UPDATE camera_sources SET reachable=?,checked_at=?,updated_at=CURRENT_TIMESTAMP
+                WHERE source_id=?''', (int(image is not None), now.isoformat(), row['source_id']))
             connection.commit()
+
+
+def capture_saved_camera(database_path: Path, store_code: str, source_id: str) -> bytes:
+    if not re.fullmatch(r'[0-9a-f-]{36}', source_id, re.I):
+        raise ValueError('Cámara no encontrada en este equipo.')
+    store = get_store_by_code(store_code, database_path)
+    if not store:
+        raise ValueError('La tienda local no está configurada.')
+    with database_connection(database_path) as connection:
+        row = connection.execute('''SELECT c.rtsp_uri,c.username,c.password_ciphertext
+            FROM camera_sources s JOIN camera_source_connections c ON c.source_id=s.source_id
+            WHERE s.store_id=? AND s.source_id=?''', (store['id'], source_id)).fetchone()
+    if not row:
+        raise ValueError('Cámara no encontrada en este equipo.')
+    password = decrypt_local_secret(row['password_ciphertext'], database_path)
+    parts = urlsplit(row['rtsp_uri'])
+    uri = urlunsplit((parts.scheme,
+        f'{quote(row["username"], safe="")}:{quote(password, safe="")}@{parts.netloc}',
+        parts.path, parts.query, ''))
+    return _capture(uri)
 
 
 class CameraInput(BaseModel):
@@ -179,6 +191,30 @@ def build_app(database_path: Path, store_code: str) -> FastAPI:
                 (store['id'],),
             ).fetchall()
         return {'items': [{'id': row['source_id'], 'name': row['name']} for row in rows]}
+
+    @app.get('/view', response_class=HTMLResponse)
+    def view_camera(id: str, request: Request):
+        check(request)
+        if not re.fullmatch(r'[0-9a-f-]{36}', id, re.I):
+            raise HTTPException(404)
+        store = get_store_by_code(store_code, database_path)
+        if not store:
+            raise HTTPException(404)
+        with database_connection(database_path) as connection:
+            row = connection.execute('SELECT name FROM camera_sources WHERE store_id=? AND source_id=?',
+                                     (store['id'], id)).fetchone()
+        if not row:
+            raise HTTPException(404)
+        return VIEW_HTML.replace('__TOKEN__', csrf).replace('__CAMERA_ID__', id).replace('__CAMERA_NAME__', escape(row['name']))
+
+    @app.post('/snapshot')
+    def snapshot(payload: dict, request: Request):
+        check(request)
+        try:
+            image = capture_saved_camera(database_path, store_code, str(payload.get('sourceId', '')))
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        return Response(content=image, media_type='image/jpeg', headers={'Cache-Control': 'no-store'})
 
     @app.post('/test')
     def test_camera(values: CameraInput, request: Request):
@@ -223,3 +259,4 @@ def build_app(database_path: Path, store_code: str) -> FastAPI:
 
 
 SETUP_HTML = Path(__file__).with_name('sentry_local_camera.html').read_text(encoding='utf-8')
+VIEW_HTML = Path(__file__).with_name('sentry_local_view.html').read_text(encoding='utf-8')
