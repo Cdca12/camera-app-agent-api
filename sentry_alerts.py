@@ -16,7 +16,7 @@ from sentry_match import Confirmation, compare_faces
 
 class SentryAlertClient:
     def __init__(self) -> None:
-        self.url = os.environ['SENTRY_INVENTORY_URL'].replace('/edge-sync', '/edge-alert')
+        self.url = os.environ['SENTRY_INVENTORY_URL'] + '?action=alert'
         self.key = os.environ['SENTRY_EDGE_SYNC_KEY']
         self.references: list[tuple[str, bytes]] = []
         self.last_refresh: datetime | None = None
