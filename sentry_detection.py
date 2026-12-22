@@ -39,7 +39,7 @@ def inspect_camera(database_path: Path, store_code: str, source_id: str,
         raise ValueError('invalid_frame')
     detector = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
     faces = detector.detectMultiScale(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY),
-                                      scaleFactor=1.1, minNeighbors=5, minSize=(40, 40))
+                                      scaleFactor=1.1, minNeighbors=3, minSize=(30, 30))
     if len(faces) and on_face:
         on_face(source_id, frame)
     return len(faces)

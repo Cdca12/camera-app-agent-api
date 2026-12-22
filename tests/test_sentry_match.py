@@ -24,12 +24,12 @@ class MatchConfirmationTests(unittest.TestCase):
         state = Confirmation()
         now = datetime.now(timezone.utc)
         self.assertFalse(state.observe(.27, now))
-        self.assertFalse(state.observe(.27, now + timedelta(seconds=21)))
-        self.assertTrue(state.observe(.27, now + timedelta(seconds=26)))
-        self.assertFalse(state.observe(.27, now + timedelta(seconds=31)))
+        self.assertFalse(state.observe(.27, now + timedelta(seconds=46)))
+        self.assertTrue(state.observe(.27, now + timedelta(seconds=51)))
+        self.assertFalse(state.observe(.27, now + timedelta(seconds=56)))
         self.assertFalse(state.observe(.27, now + timedelta(minutes=10)))
-        self.assertFalse(state.observe(.27, now + timedelta(minutes=10, seconds=31)))
-        self.assertTrue(state.observe(.27, now + timedelta(minutes=10, seconds=36)))
+        self.assertFalse(state.observe(.27, now + timedelta(minutes=10, seconds=56)))
+        self.assertTrue(state.observe(.27, now + timedelta(minutes=11, seconds=1)))
 
 
 if __name__ == '__main__':

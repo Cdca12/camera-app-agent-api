@@ -10,7 +10,7 @@ import numpy as np
 
 
 MAX_COSINE_DISTANCE = 0.30
-CONFIRMATION_WINDOW = timedelta(seconds=20)
+CONFIRMATION_WINDOW = timedelta(seconds=45)
 ALERT_COOLDOWN = timedelta(minutes=10)
 
 
@@ -23,7 +23,7 @@ def compare_faces(reference_jpeg: bytes, frame: np.ndarray) -> float | None:
         return None
     try:
         result = DeepFace.verify(reference, frame, model_name='Facenet512',
-                                 detector_backend='opencv', distance_metric='cosine',
+                                 detector_backend='retinaface', distance_metric='cosine',
                                  enforce_detection=True, align=True)
     except ValueError:
         return None
@@ -36,7 +36,7 @@ class Confirmation:
     last_alert_at: datetime | None = None
 
     def observe(self, distance: float | None, at: datetime | None = None) -> bool:
-        """Require two close matches within 20 seconds and rate-limit alerts."""
+        """Require two close matches within 45 seconds and rate-limit alerts."""
         at = at or datetime.now(timezone.utc)
         if distance is None or distance > MAX_COSINE_DISTANCE:
             self.first_match_at = None
