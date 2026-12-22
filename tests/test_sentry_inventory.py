@@ -35,7 +35,7 @@ class SentryInventoryTests(unittest.TestCase):
         self.assertEqual(retained[0]["source_id"], source["source_id"])
         self.assertEqual(retained[0]["cameraapp_collecting"], 0)
 
-    def test_inventory_posts_only_after_change(self):
+    def test_unchanged_inventory_sends_small_control_poll(self):
         create_camera(self.store_id, "Entrada", "302", database_path=self.path)
         sent = []
 
@@ -57,8 +57,9 @@ class SentryInventoryTests(unittest.TestCase):
             sync = SentryInventorySync(self.path)
             self.assertTrue(sync.sync_once())
             self.assertTrue(sync.sync_once())
-        self.assertEqual(len(sent), 1)
+        self.assertEqual(len(sent), 2)
         self.assertIn(b'"channel":302', sent[0])
+        self.assertEqual(sent[1], b'{"cameras":[]}')
         self.assertNotIn(b"rtsp", sent[0])
 
     def test_unchanged_inventory_sends_small_heartbeat_after_a_minute(self):

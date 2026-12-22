@@ -66,13 +66,6 @@ class SentryInventorySync:
         digest = hashlib.sha256(body).hexdigest()
         unchanged = state.get("sentry_inventory_digest") == digest
         if unchanged:
-            last_heartbeat = state.get("sentry_inventory_last_heartbeat_at")
-            try:
-                recent = (datetime.now(timezone.utc) - datetime.fromisoformat(last_heartbeat)).total_seconds() < 60
-            except (ValueError, TypeError):
-                recent = False
-            if recent:
-                return True
             body = b'{"cameras":[]}'
         request = Request(self.url, data=body, method="POST", headers={
             "Content-Type": "application/json",
