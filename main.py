@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 from fastapi import FastAPI, File, UploadFile, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,6 +10,7 @@ from PIL import Image
 import numpy as np
 import cv2
 import io
+import json
 import os
 import multiprocessing
 import logging
@@ -41,7 +42,10 @@ from captured_events import record_captured_faces
 from camera_preview import build_camera_preview, build_scan_preview
 from central_sync import CentralSyncService, run_central_sync_monitor
 from sentry_sync import SentryInventorySync, run_sentry_inventory_monitor
-from sentry_detection import run_detection_monitor
+from sentry_detection import enabled_cameras
+from sentry_pipeline import FaceCandidate, FaceCandidateBuffer, FaceEventSelector, run_sentry_matcher
+from sentry_alerts import SentryAlertClient
+from shared_capture import SharedSource, run_shared_capture
 from collection_buffer import BufferedCameraFrame, CameraFrameBuffer
 from database import (
     ensure_local_store,
@@ -51,6 +55,7 @@ from database import (
     get_test_database_path,
     initialize_operational_database,
     initialize_test_database,
+    set_central_sync_state,
 )
 from local_access import LOCAL_ACCESS_HEADER, local_access_is_configured, request_has_local_access
 from local_setup import setup_page
@@ -131,6 +136,9 @@ sentry_sync_stop = threading.Event()
 sentry_sync_thread: threading.Thread | None = None
 sentry_detection_stop = threading.Event()
 sentry_detection_thread: threading.Thread | None = None
+shared_sentry_buffer = FaceCandidateBuffer()
+shared_sentry_selectors: dict[str, FaceEventSelector] = {}
+shared_collection_last: dict[str, float] = {}
 face_detector = cv2.CascadeClassifier(
     cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
 )
@@ -152,7 +160,8 @@ def start_collection_monitor() -> None:
     collection_monitor_stop.clear()
     collection_frame_buffer = CameraFrameBuffer(capacity=get_collection_buffer_capacity())
     collection_capture_thread = threading.Thread(
-        target=run_collection_capture,
+        target=run_shared_capture,
+        args=(collection_monitor_stop, shared_camera_sources, deliver_shared_frame),
         name="camera-frame-capture",
         daemon=True,
     )
@@ -163,6 +172,11 @@ def start_collection_monitor() -> None:
     )
     collection_capture_thread.start()
     collection_processor_thread.start()
+    if SentryInventorySync().status()['configured']:
+        threading.Thread(target=run_sentry_matcher,
+                         args=(collection_monitor_stop, get_database_path(), shared_sentry_buffer,
+                               SentryAlertClient()),
+                         name='sentry-face-comparison', daemon=True).start()
 
 
 @app.on_event("startup")
@@ -199,7 +213,7 @@ def start_sentry_inventory_monitor() -> None:
         daemon=True,
     )
     sentry_sync_thread.start()
-    start_sentry_detection_monitor()
+    # The shared capture monitor started by CameraApp also serves Sentry.
 
 
 def capture_sentry_camera(source_id: str) -> np.ndarray:
@@ -214,19 +228,59 @@ def capture_sentry_camera(source_id: str) -> np.ndarray:
     return capture_camera_frame(str(source['channel']), store_id=store['id'])
 
 
-def start_sentry_detection_monitor() -> None:
-    global sentry_detection_thread
-    if sentry_detection_thread and sentry_detection_thread.is_alive():
-        return
-    sentry_detection_stop.clear()
+def shared_camera_sources() -> list[SharedSource]:
     code = os.getenv('CAMERA_APP_LOCAL_STORE_CODE', 'local').strip().lower() or 'local'
-    sentry_detection_thread = threading.Thread(
-        target=run_detection_monitor,
-        args=(sentry_detection_stop, get_database_path(), code),
-        kwargs={'capture_frame': capture_sentry_camera},
-        name='sentry-face-detection', daemon=True,
-    )
-    sentry_detection_thread.start()
+    store = get_store_by_code(code)
+    if not store:
+        return []
+    collection = list_collection_enabled_cameras(store_id=store['id'])
+    active_channels = {str(camera['channel']) for camera in collection}
+    sentry_ids = set(enabled_cameras(get_database_path()))
+    active_channels.update(str(source['channel']) for source in get_camera_sources(store['id'])
+                           if source['source_id'] in sentry_ids)
+    config = get_or_restore_store_runtime_config(store['id'], store_runtime_camera_configs)
+    result = []
+    for channel in sorted(active_channels):
+        try:
+            stream_channel = get_collection_source_channel(channel)
+            uri = get_camera_source(stream_channel, config)
+            if isinstance(uri, str) and uri.startswith(('rtsp://', 'rtsps://')):
+                result.append(SharedSource(channel, uri))
+        except Exception:
+            logger.warning('No se pudo preparar la cámara %s para captura compartida', channel)
+    return result
+
+
+def deliver_shared_frame(channel: str, jpeg: bytes) -> None:
+    code = os.getenv('CAMERA_APP_LOCAL_STORE_CODE', 'local').strip().lower() or 'local'
+    store = get_store_by_code(code)
+    if not store:
+        return
+    now = time.monotonic()
+    collection = next((item for item in list_collection_enabled_cameras(store_id=store['id'])
+                       if str(item['channel']) == channel), None)
+    if collection and now - shared_collection_last.get(channel, -1e9) >= get_collection_capture_interval_seconds():
+        shared_collection_last[channel] = now
+        collection_frame_buffer.put(BufferedCameraFrame(
+            store_id=store['id'], camera_id=collection['id'], camera_name=collection['name'],
+            channel=channel, captured_at=datetime.now(), jpeg_bytes=jpeg))
+
+    source = next((item for item in get_camera_sources(store['id'])
+                   if str(item['channel']) == channel), None)
+    if not source or source['source_id'] not in enabled_cameras(get_database_path()):
+        return
+    frame = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        return
+    faces = face_detector.detectMultiScale(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY),
+                                           scaleFactor=1.1, minNeighbors=3, minSize=(30, 30))
+    at = datetime.now(timezone.utc)
+    selector = shared_sentry_selectors.setdefault(source['source_id'], FaceEventSelector())
+    if len(faces) and selector.select(frame, faces, at):
+        shared_sentry_buffer.put(FaceCandidate(source['source_id'], at, jpeg))
+    set_central_sync_state(f'sentry_detection_{source["source_id"]}',
+                           json.dumps({'at': at.isoformat(), 'faces': len(faces),
+                                       'queue': shared_sentry_buffer.status()}), get_database_path())
 
 
 @app.on_event("shutdown")
